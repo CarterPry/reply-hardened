@@ -58,21 +58,28 @@ pub fn run() {
             // Per-source read status, populated on every poll.
             app.manage(SourceStatusStore::default());
 
+            let open = MenuItem::with_id(app, "open", "Open Reply List", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit Reply Hardened", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&quit])?;
+            let menu = Menu::with_items(app, &[&open, &quit])?;
 
             // The app icon is a filled green tile, which a template
             // image would flatten into a solid square. The menu bar
             // gets its own monochrome bubble silhouette instead.
             let tray_icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))
                 .map_err(|e| format!("decoding tray icon: {e}"))?;
-            TrayIconBuilder::with_id("main")
+            let _tray = TrayIconBuilder::with_id("main")
                 .icon(tray_icon)
                 .icon_as_template(true)
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| {
-                    if event.id() == "quit" {
+                    if event.id() == "open" {
+                        if let Some(win) = app.get_webview_window("main") {
+                            let _ = win.move_window(Position::TrayCenter);
+                            let _ = win.show();
+                            let _ = win.set_focus();
+                        }
+                    } else if event.id() == "quit" {
                         app.exit(0);
                     }
                 })
@@ -104,6 +111,29 @@ pub fn run() {
                     }
                 })
                 .build(app)?;
+
+            #[cfg(target_os = "macos")]
+            if let Some(win) = app.get_webview_window("main") {
+                let window = win.ns_window()? as usize;
+                _tray.with_inner_tray_icon(move |inner| {
+                    if let Some(item) = inner.ns_status_item() {
+                        extern "C" {
+                            fn reply_install_status_action(
+                                item: *const std::ffi::c_void,
+                                window: *mut std::ffi::c_void,
+                            );
+                        }
+                        // with_inner_tray_icon executes on the main thread; the
+                        // webview window and status item are retained by Tauri.
+                        unsafe {
+                            reply_install_status_action(
+                                &*item as *const _ as *const std::ffi::c_void,
+                                window as *mut _,
+                            );
+                        }
+                    }
+                })?;
+            }
 
             // Show the window on first launch so the app doesn't appear
             // to do nothing (and so the FDA prompt is visible).
